@@ -11,12 +11,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from typer.testing import CliRunner
 
 from examples.clinic_booking.agent import build_graph
-from wagent import Settings, Wagent
-from wagent.cli import app as cli
-from wagent.gateway.events import parse_events, parse_statuses
-from wagent.runners import EchoRunner, LangGraphRunner
-from wagent.store.erasure import ConversationBusy, ErasureService
-from wagent.store.models import (
+from g2chat import G2Chat, Settings
+from g2chat.cli import app as cli
+from g2chat.gateway.events import parse_events, parse_statuses
+from g2chat.runners import EchoRunner, LangGraphRunner
+from g2chat.store.erasure import ConversationBusy, ErasureService
+from g2chat.store.models import (
     AuditEvent,
     Conversation,
     InboundMessage,
@@ -26,12 +26,12 @@ from wagent.store.models import (
     Usage,
     utc_now,
 )
-from wagent.testing.payloads import message_payload, status_payload
-from wagent.worker.loop import Worker
-from wagent.worker.queue import TurnQueue
+from g2chat.testing.payloads import message_payload, status_payload
+from g2chat.worker.loop import Worker
+from g2chat.worker.queue import TurnQueue
 
 
-async def populate(gateway: Wagent, runner: LangGraphRunner | None = None) -> Conversation:
+async def populate(gateway: G2Chat, runner: LangGraphRunner | None = None) -> Conversation:
     await gateway.inbox.ingest(
         parse_events(message_payload("remember this"), gateway.settings.wa_phone_id)
     )
@@ -54,7 +54,7 @@ async def populate(gateway: Wagent, runner: LangGraphRunner | None = None) -> Co
     return conversation
 
 
-async def assert_empty(gateway: Wagent) -> None:
+async def assert_empty(gateway: G2Chat) -> None:
     async with gateway.inbox.sessions() as session:
         for model in [
             Conversation,
@@ -69,7 +69,7 @@ async def assert_empty(gateway: Wagent) -> None:
 
 
 async def test_admin_erases_rows_and_real_checkpoint_thread(
-    gateway: Wagent, settings: Settings
+    gateway: G2Chat, settings: Settings
 ) -> None:
     runner = LangGraphRunner(build_graph)
     await runner.start(settings.database_url)
@@ -79,7 +79,7 @@ async def test_admin_erases_rows_and_real_checkpoint_thread(
             assert (
                 await session.execute(text("SELECT count(*) FROM checkpoints"))
             ).scalar_one() > 0
-        admin = Wagent(
+        admin = G2Chat(
             settings=settings.model_copy(update={"admin_api_key": SecretStr("admin-test")})
         )
         async with admin.fastapi_app.router.lifespan_context(admin.fastapi_app):
@@ -106,7 +106,7 @@ async def test_admin_erases_rows_and_real_checkpoint_thread(
         await runner.aclose()
 
 
-async def test_live_worker_is_not_erased(gateway: Wagent) -> None:
+async def test_live_worker_is_not_erased(gateway: G2Chat) -> None:
     await gateway.inbox.ingest(parse_events(message_payload(), gateway.settings.wa_phone_id))
     claim = await TurnQueue(gateway.inbox, gateway.settings).claim(utc_now())
     assert claim is not None
@@ -119,7 +119,7 @@ async def test_live_worker_is_not_erased(gateway: Wagent) -> None:
         assert row is not None and not row.erasing
 
 
-async def test_failed_checkpoint_erasure_is_fenced_and_retryable(gateway: Wagent) -> None:
+async def test_failed_checkpoint_erasure_is_fenced_and_retryable(gateway: G2Chat) -> None:
     conversation = await populate(gateway)
     service = ErasureService(gateway.inbox, gateway.settings.database_url)
     original = service.erase_thread
@@ -143,7 +143,7 @@ async def test_failed_checkpoint_erasure_is_fenced_and_retryable(gateway: Wagent
     await assert_empty(gateway)
 
 
-async def test_concurrent_erasure_cannot_delete_a_recreated_thread(gateway: Wagent) -> None:
+async def test_concurrent_erasure_cannot_delete_a_recreated_thread(gateway: G2Chat) -> None:
     conversation = await populate(gateway)
     service = ErasureService(gateway.inbox, gateway.settings.database_url)
     entered, release = asyncio.Event(), asyncio.Event()
@@ -167,7 +167,7 @@ async def test_concurrent_erasure_cannot_delete_a_recreated_thread(gateway: Wage
 
 
 async def test_cli_purge_needs_no_meta_credentials(
-    gateway: Wagent, monkeypatch: pytest.MonkeyPatch
+    gateway: G2Chat, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await populate(gateway)
     for name in ["WA_APP_SECRET", "WA_VERIFY_TOKEN", "WA_TOKEN"]:
@@ -179,7 +179,7 @@ async def test_cli_purge_needs_no_meta_credentials(
     await assert_empty(gateway)
 
 
-async def test_live_send_blocks_erasure_until_its_lease_expires(gateway: Wagent) -> None:
+async def test_live_send_blocks_erasure_until_its_lease_expires(gateway: G2Chat) -> None:
     from datetime import timedelta
 
     from sqlalchemy import update
@@ -201,7 +201,7 @@ async def test_live_send_blocks_erasure_until_its_lease_expires(gateway: Wagent)
 
 
 async def test_failed_erasure_api_returns_retryable_error_without_private_data(
-    gateway: Wagent,
+    gateway: G2Chat,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -211,7 +211,7 @@ async def test_failed_erasure_api_returns_retryable_error_without_private_data(
         raise RuntimeError("15551234567 secret-test-token")
 
     monkeypatch.setattr(ErasureService, "erase_thread", fail)
-    admin = Wagent(settings=settings.model_copy(update={"admin_api_key": SecretStr("admin-test")}))
+    admin = G2Chat(settings=settings.model_copy(update={"admin_api_key": SecretStr("admin-test")}))
     async with admin.fastapi_app.router.lifespan_context(admin.fastapi_app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=admin.fastapi_app), base_url="http://test"
@@ -227,11 +227,11 @@ async def test_failed_erasure_api_returns_retryable_error_without_private_data(
         assert row is not None and row.erasing
 
 
-async def test_erasure_marker_does_not_block_other_conversations(gateway: Wagent) -> None:
+async def test_erasure_marker_does_not_block_other_conversations(gateway: G2Chat) -> None:
     from sqlalchemy import update
 
-    from wagent.outbound.sender import Sender
-    from wagent.testing.fake_graph_api import FakeGraphAPI
+    from g2chat.outbound.sender import Sender
+    from g2chat.testing.fake_graph_api import FakeGraphAPI
 
     await gateway.inbox.ingest(parse_events(message_payload("first"), gateway.settings.wa_phone_id))
     assert await Worker(gateway.inbox, gateway.settings, EchoRunner()).run_once()

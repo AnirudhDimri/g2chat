@@ -12,13 +12,13 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_USER: wagent_test
+          POSTGRES_USER: g2chat_test
           POSTGRES_PASSWORD: local-test-password
-          POSTGRES_DB: wagent_test
+          POSTGRES_DB: g2chat_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U wagent_test -d wagent_test"
+          --health-cmd "pg_isready -U g2chat_test -d g2chat_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -28,7 +28,7 @@ jobs:
         python-version: ["3.11", "3.12"]
     env:
       UV_PYTHON: ${{ matrix.python-version }}
-      WAGENT_TEST_POSTGRES_URL: postgresql+asyncpg://wagent_test:local-test-password@localhost:5432/wagent_test
+      G2CHAT_TEST_POSTGRES_URL: postgresql+asyncpg://g2chat_test:local-test-password@localhost:5432/g2chat_test
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.3.3
@@ -38,5 +38,18 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pyright
       - run: uv run pytest -q
-      - run: uv run wagent --version
+      - run: uv run g2chat --version
+      - run: uv run mkdocs build --strict
       - run: uv build
+      - name: Run README quickstart from the installed wheel
+        shell: bash
+        run: |
+          uv venv --seed --python "${{ matrix.python-version }}" "$RUNNER_TEMP/g2chat-wheel"
+          source "$RUNNER_TEMP/g2chat-wheel/bin/activate"
+          python -m pip install dist/*.whl
+          awk '/<!-- quickstart -->/{inside=1;next} /<!-- \/quickstart -->/{exit} inside && !/^```/' README.md > "$RUNNER_TEMP/g2chat-quickstart.sh"
+          test -s "$RUNNER_TEMP/g2chat-quickstart.sh"
+          cd "$RUNNER_TEMP"
+          printf 'Where is order 1001?\nWhen will it arrive?\n/quit\n' |
+            bash -e "$RUNNER_TEMP/g2chat-quickstart.sh" | tee "$RUNNER_TEMP/g2chat-quickstart.log"
+          test "$(grep -c 'Order #1001 is shipped and is due Friday.' "$RUNNER_TEMP/g2chat-quickstart.log")" -eq 4

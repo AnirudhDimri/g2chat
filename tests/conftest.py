@@ -9,7 +9,7 @@ from alembic import command
 from alembic.config import Config
 from pydantic import SecretStr
 
-from wagent import Settings, Wagent
+from g2chat import G2Chat, Settings
 
 APP_SECRET = "local-app-secret"
 VERIFY_TOKEN = "local-verify-token"
@@ -36,14 +36,14 @@ def settings(database_url: str) -> Settings:
 
 
 @pytest.fixture
-async def gateway(settings: Settings) -> AsyncGenerator[Wagent]:
-    gateway = Wagent(settings=settings)
+async def gateway(settings: Settings) -> AsyncGenerator[G2Chat]:
+    gateway = G2Chat(settings=settings)
     async with gateway.fastapi_app.router.lifespan_context(gateway.fastapi_app):
         yield gateway
 
 
 @pytest.fixture
-async def client(gateway: Wagent) -> AsyncGenerator[httpx.AsyncClient]:
+async def client(gateway: G2Chat) -> AsyncGenerator[httpx.AsyncClient]:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=gateway.fastapi_app), base_url="http://test"
     ) as client:

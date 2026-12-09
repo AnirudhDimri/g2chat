@@ -7,16 +7,16 @@ import httpx
 from pydantic import SecretStr
 from sqlalchemy import select
 
-from wagent import Settings, Wagent
-from wagent.gateway.events import parse_events, parse_statuses
-from wagent.runners import EchoRunner
-from wagent.store.models import OutboundMessage
-from wagent.testing.payloads import message_payload, status_payload
-from wagent.worker.loop import Worker
+from g2chat import G2Chat, Settings
+from g2chat.gateway.events import parse_events, parse_statuses
+from g2chat.runners import EchoRunner
+from g2chat.store.models import OutboundMessage
+from g2chat.testing.payloads import message_payload, status_payload
+from g2chat.worker.loop import Worker
 
 
 async def add_usage(
-    gateway: Wagent, index: int, timestamp: datetime, pricing: dict[str, Any]
+    gateway: G2Chat, index: int, timestamp: datetime, pricing: dict[str, Any]
 ) -> None:
     await gateway.inbox.ingest(
         parse_events(message_payload(message_id=f"usage-{index}"), gateway.settings.wa_phone_id)
@@ -37,7 +37,7 @@ async def add_usage(
     await gateway.inbox.ingest([], parse_statuses(payload, gateway.settings.wa_phone_id))
 
 
-async def test_usage_auth_grouping_and_date_boundaries(gateway: Wagent, settings: Settings) -> None:
+async def test_usage_auth_grouping_and_date_boundaries(gateway: G2Chat, settings: Settings) -> None:
     await add_usage(
         gateway,
         1,
@@ -51,7 +51,7 @@ async def test_usage_auth_grouping_and_date_boundaries(gateway: Wagent, settings
         {"billable": True, "category": "marketing"},
     )
     await add_usage(gateway, 3, datetime(2026, 11, 14, 13, tzinfo=UTC), {"type": "regular"})
-    app = Wagent(settings=settings.model_copy(update={"admin_api_key": SecretStr("admin-test")}))
+    app = G2Chat(settings=settings.model_copy(update={"admin_api_key": SecretStr("admin-test")}))
     async with app.fastapi_app.router.lifespan_context(app.fastapi_app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app.fastapi_app), base_url="http://test"
@@ -90,7 +90,7 @@ async def test_usage_auth_grouping_and_date_boundaries(gateway: Wagent, settings
 
 
 async def test_admin_usage_disabled_without_key(settings: Settings) -> None:
-    app = Wagent(settings=settings.model_copy(update={"admin_api_key": None}))
+    app = G2Chat(settings=settings.model_copy(update={"admin_api_key": None}))
     async with app.fastapi_app.router.lifespan_context(app.fastapi_app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app.fastapi_app), base_url="http://test"

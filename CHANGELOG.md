@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add an offline order-support simulator, starter project and diagnostics
+  commands, packaged database migrations, and a signed remote agent runner.
+- Document the live WhatsApp test and add a tag-triggered PyPI release workflow.
+
+- Add M5 human takeover from a LangGraph tool, an inbound keyword, or the
+  authenticated admin API, with durable signed notification retries and
+  idempotent operator replies.
+
 - Add M4 durable debounce, rolling turn admission limits, daily send reservations,
   global pause, one-time opt-out confirmation, raw retention, salted sender logs,
   and retryable conversation/checkpoint erasure through admin DELETE and CLI purge.

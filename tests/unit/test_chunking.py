@@ -2,7 +2,7 @@
 
 import pytest
 
-from wagent.outbound.chunking import chunk_text
+from g2chat.outbound.chunking import chunk_text
 
 
 @pytest.mark.parametrize(

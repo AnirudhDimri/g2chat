@@ -11,12 +11,12 @@ from alembic.migration import MigrationContext
 from sqlalchemy import inspect
 from sqlalchemy.engine import Connection
 
-from wagent import Settings, Wagent
-from wagent.store.models import Base
-from wagent.store.repo import create_engine
+from g2chat import G2Chat, Settings
+from g2chat.store.models import Base
+from g2chat.store.repository import create_engine
 
 
-async def test_model_schema_matches_migration(gateway: Wagent) -> None:
+async def test_model_schema_matches_migration(gateway: G2Chat) -> None:
     def compare(connection: Connection) -> None:
         assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
 
@@ -30,7 +30,7 @@ async def test_unmigrated_database_not_ready(settings: Settings, tmp_path: Path)
             "database_url": f"sqlite+aiosqlite:///{tmp_path / 'unmigrated.db'}",
         }
     )
-    app = Wagent(settings=settings)
+    app = G2Chat(settings=settings)
     async with app.fastapi_app.router.lifespan_context(app.fastapi_app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app.fastapi_app), base_url="http://test"
@@ -56,7 +56,7 @@ async def test_round_trip(database_url: str) -> None:
 
 
 async def test_custom_webhook_path(settings: Settings) -> None:
-    app = Wagent(settings=settings.model_copy(update={"webhook_path": "/meta/events"}))
+    app = G2Chat(settings=settings.model_copy(update={"webhook_path": "/meta/events"}))
     async with app.fastapi_app.router.lifespan_context(app.fastapi_app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app.fastapi_app), base_url="http://test"
@@ -65,14 +65,14 @@ async def test_custom_webhook_path(settings: Settings) -> None:
             assert (await client.get("/webhook")).status_code == 404
 
 
-async def test_m3_downgrade_upgrade_preserves_m2_messages(gateway: Wagent) -> None:
+async def test_m3_downgrade_upgrade_preserves_m2_messages(gateway: G2Chat) -> None:
     from sqlalchemy import select
 
-    from wagent.gateway.events import parse_events
-    from wagent.runners import EchoRunner
-    from wagent.store.models import OutboundMessage
-    from wagent.testing.payloads import message_payload
-    from wagent.worker.loop import Worker
+    from g2chat.gateway.events import parse_events
+    from g2chat.runners import EchoRunner
+    from g2chat.store.models import OutboundMessage
+    from g2chat.testing.payloads import message_payload
+    from g2chat.worker.loop import Worker
 
     await gateway.inbox.ingest(
         parse_events(message_payload("keep me"), gateway.settings.wa_phone_id)

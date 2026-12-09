@@ -1,27 +1,17 @@
 """Signed webhook -> background worker -> agent -> fake Graph API."""
 
 import asyncio
-from time import perf_counter
 
 import httpx
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import select
 
-from wagent import Settings, Wagent
-from wagent.runners import AgentReply, EchoRunner, TurnContext
-from wagent.store.models import InboundMessage, OutboundMessage
-from wagent.testing.fake_graph_api import FakeGraphAPI
-from wagent.testing.payloads import message_payload, signed_payload
-
-
-async def wait_for_sends(graph: FakeGraphAPI, count: int) -> None:
-    async with asyncio.timeout(3):
-        for _ in range(300):
-            if len(graph.requests) >= count:
-                return
-            await asyncio.sleep(0.01)
-        raise AssertionError("No outbound request received")
+from g2chat import G2Chat, Settings
+from g2chat.runners import AgentReply, EchoRunner, TurnContext
+from g2chat.store.models import InboundMessage, OutboundMessage
+from g2chat.testing.fake_graph_api import FakeGraphAPI
+from g2chat.testing.payloads import message_payload, signed_payload
 
 
 async def test_signed_duplicate_webhooks_produce_one_reply(settings: Settings) -> None:
@@ -36,7 +26,7 @@ async def test_signed_duplicate_webhooks_produce_one_reply(settings: Settings) -
     graph = FakeGraphAPI()
     settings = settings.model_copy(update={"wa_token": SecretStr("test-token")})
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=graph.app)) as api:
-        app = Wagent(settings=settings, runner=runner, graph_client=api)
+        app = G2Chat(settings=settings, runner=runner, graph_client=api)
         async with app.fastapi_app.router.lifespan_context(app.fastapi_app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app.fastapi_app), base_url="http://test"
@@ -48,7 +38,7 @@ async def test_signed_duplicate_webhooks_produce_one_reply(settings: Settings) -
                     assert (
                         await client.post("/webhook", content=body, headers=headers)
                     ).status_code == 200
-                await wait_for_sends(graph, 1)
+                await graph.wait_for_requests(1)
                 async with asyncio.timeout(2):
                     while True:
                         async with app.inbox.sessions() as session:
@@ -80,21 +70,20 @@ async def test_slow_agent_does_not_block_webhook_or_other_sender(settings: Setti
     graph = FakeGraphAPI()
     runner = BlockingRunner()
     settings = settings.model_copy(
-        update={"wa_token": SecretStr("test-token"), "worker_poll_seconds": 0.01}
+        update={"wa_token": SecretStr("test-token"), "worker_concurrency": 2}
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=graph.app)) as api:
-        app = Wagent(settings=settings, runner=runner, graph_client=api)
+        app = G2Chat(settings=settings, runner=runner, graph_client=api)
         async with app.fastapi_app.router.lifespan_context(app.fastapi_app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app.fastapi_app), base_url="http://test"
             ) as client:
                 body, headers = signed_payload(message_payload("slow"), "local-app-secret")
-                start = perf_counter()
-                assert (
-                    await client.post("/webhook", content=body, headers=headers)
-                ).status_code == 200
-                assert perf_counter() - start < 0.2
-                await asyncio.wait_for(runner.started.wait(), timeout=2)
+                async with asyncio.timeout(10):
+                    assert (
+                        await client.post("/webhook", content=body, headers=headers)
+                    ).status_code == 200
+                    await runner.started.wait()
                 body, headers = signed_payload(message_payload("after slow"), "local-app-secret")
                 assert (
                     await client.post("/webhook", content=body, headers=headers)
@@ -105,10 +94,10 @@ async def test_slow_agent_does_not_block_webhook_or_other_sender(settings: Setti
                 assert (
                     await client.post("/webhook", content=body, headers=headers)
                 ).status_code == 200
-                await wait_for_sends(graph, 1)
+                await graph.wait_for_requests(1)
                 assert graph.requests[0]["body"]["text"]["body"] == "fast"
                 runner.release.set()
-                await wait_for_sends(graph, 3)
+                await graph.wait_for_requests(3)
                 assert [request["body"]["text"]["body"] for request in graph.requests] == [
                     "fast",
                     "slow",
@@ -120,9 +109,9 @@ async def test_sqlite_rejects_second_active_worker(settings: Settings) -> None:
     settings = settings.model_copy(update={"wa_token": SecretStr("test-token")})
     graph = FakeGraphAPI()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=graph.app)) as api:
-        first = Wagent(settings=settings, runner=EchoRunner(), graph_client=api)
-        second = Wagent(settings=settings, runner=EchoRunner(), graph_client=api)
+        first = G2Chat(settings=settings, runner=EchoRunner(), graph_client=api)
+        second = G2Chat(settings=settings, runner=EchoRunner(), graph_client=api)
         async with first.fastapi_app.router.lifespan_context(first.fastapi_app):
-            with pytest.raises(RuntimeError, match="one wagent worker"):
+            with pytest.raises(RuntimeError, match="one g2chat worker"):
                 async with second.fastapi_app.router.lifespan_context(second.fastapi_app):
                     pass

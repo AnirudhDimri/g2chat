@@ -8,14 +8,14 @@ from pathlib import Path
 import httpx
 from sqlalchemy import select, update
 
-from wagent import Wagent
-from wagent.gateway.events import parse_events
-from wagent.outbound.sender import Sender
-from wagent.runners import EchoRunner
-from wagent.store.models import OutboundMessage, utc_now
-from wagent.testing.fake_graph_api import FakeGraphAPI
-from wagent.testing.payloads import message_payload
-from wagent.worker.loop import Worker
+from g2chat import G2Chat
+from g2chat.gateway.events import parse_events
+from g2chat.outbound.sender import Sender
+from g2chat.runners import EchoRunner
+from g2chat.store.models import OutboundMessage, utc_now
+from g2chat.testing.fake_graph_api import FakeGraphAPI
+from g2chat.testing.payloads import message_payload
+from g2chat.worker.loop import Worker
 
 CHILD = r"""
 import asyncio
@@ -23,14 +23,14 @@ import sys
 from pathlib import Path
 import httpx
 from pydantic import SecretStr
-from wagent import Settings, Wagent
-from wagent.outbound.sender import Sender
+from g2chat import Settings, G2Chat
+from g2chat.outbound.sender import Sender
 
 async def main():
     settings = Settings(wa_phone_id="123456789", wa_app_secret=SecretStr("secret"),
                         wa_verify_token=SecretStr("verify"), wa_token=SecretStr("test-token"),
                         database_url=sys.argv[1])
-    app = Wagent(settings=settings)
+    app = G2Chat(settings=settings)
     async def accepted(request):
         Path(sys.argv[2]).write_text("request accepted")
         await asyncio.Event().wait()
@@ -40,7 +40,7 @@ asyncio.run(main())
 """
 
 
-async def test_killed_sender_does_not_send_again(gateway: Wagent, tmp_path: Path) -> None:
+async def test_killed_sender_does_not_send_again(gateway: G2Chat, tmp_path: Path) -> None:
     await gateway.inbox.ingest(
         parse_events(message_payload("one reply"), gateway.settings.wa_phone_id)
     )
@@ -56,8 +56,9 @@ async def test_killed_sender_does_not_send_again(gateway: Wagent, tmp_path: Path
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        async with asyncio.timeout(10):
-            for _ in range(1000):
+        # A cold Windows subprocess can take longer to import the app under CI load.
+        async with asyncio.timeout(30):
+            for _ in range(3000):
                 if marker.exists():
                     break
                 if process.returncode is not None:
@@ -78,7 +79,7 @@ async def test_killed_sender_does_not_send_again(gateway: Wagent, tmp_path: Path
             )
         )
     graph = FakeGraphAPI()
-    restarted = Wagent(settings=gateway.settings)
+    restarted = G2Chat(settings=gateway.settings)
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=graph.app)) as client:
             assert not await Sender(restarted.inbox, gateway.settings, client).run_once()

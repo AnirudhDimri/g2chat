@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from wagent import Settings
+from g2chat import Settings
 
 
 def test_environment_loading(monkeypatch: pytest.MonkeyPatch) -> None:

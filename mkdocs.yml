@@ -1,0 +1,25 @@
+site_name: G2Chat
+theme:
+  name: material
+exclude_docs: |
+  *.docx
+nav:
+  - Home: index.md
+  - Guides:
+      - Quickstart: guides/quickstart.md
+      - Gateway: guides/gateway.md
+      - Worker and delivery: guides/worker.md
+      - Sending and usage: guides/sending.md
+      - Controls and erasure: guides/controls.md
+      - Human handoff: guides/handoff.md
+      - Live WhatsApp test: guides/whatsapp-live-test.md
+  - Reference:
+      - Python API: reference/python-api.md
+      - Configuration: reference/configuration.md
+      - Remote agent runner: reference/http-runner.md
+  - Development:
+      - Repository layout: development/repository-layout.md
+      - Product brief: development/product-brief.md
+      - Decisions: development/decisions.md
+      - Verified APIs: development/verified-apis.md
+      - Dependencies: development/dependencies.md

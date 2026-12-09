@@ -6,17 +6,17 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import select, update
 
-from wagent import Wagent
-from wagent.gateway.events import parse_events
-from wagent.runners import AgentReply, EchoRunner, TurnContext
-from wagent.store.models import Conversation, InboundMessage, OutboundMessage, Turn, utc_now
-from wagent.testing.payloads import message_payload
-from wagent.worker.loop import Worker
-from wagent.worker.queue import TurnQueue
+from g2chat import G2Chat
+from g2chat.gateway.events import parse_events
+from g2chat.runners import AgentReply, EchoRunner, TurnContext
+from g2chat.store.models import Conversation, InboundMessage, OutboundMessage, Turn, utc_now
+from g2chat.testing.payloads import message_payload
+from g2chat.worker.loop import Worker
+from g2chat.worker.queue import TurnQueue
 
 
 async def ingest(
-    gateway: Wagent,
+    gateway: G2Chat,
     text: str = "Hello",
     *,
     message_id: str = "wamid.test",
@@ -27,7 +27,7 @@ async def ingest(
     await gateway.inbox.ingest(parse_events(payload, gateway.settings.wa_phone_id))
 
 
-async def test_worker_orders_messages_and_completes_atomically(gateway: Wagent) -> None:
+async def test_worker_orders_messages_and_completes_atomically(gateway: G2Chat) -> None:
     now = utc_now()
     await ingest(gateway, "second", message_id="second", timestamp=now)
     await ingest(gateway, "first", message_id="first", timestamp=now - timedelta(seconds=1))
@@ -47,7 +47,7 @@ async def test_worker_orders_messages_and_completes_atomically(gateway: Wagent) 
         assert conversation.lease_owner is None and conversation.lease_until is None
 
 
-async def test_lease_recovery_preserves_turn_and_fences_old_owner(gateway: Wagent) -> None:
+async def test_lease_recovery_preserves_turn_and_fences_old_owner(gateway: G2Chat) -> None:
     await ingest(gateway)
     queue = TurnQueue(gateway.inbox, gateway.settings)
     now = utc_now()
@@ -77,7 +77,7 @@ class FailureRunner:
         raise RuntimeError("secret contents must not be saved")
 
 
-async def test_runner_failure_backoff_and_max_attempts(gateway: Wagent) -> None:
+async def test_runner_failure_backoff_and_max_attempts(gateway: G2Chat) -> None:
     settings = gateway.settings.model_copy(update={"max_attempts": 2, "retry_backoff_seconds": 100})
     runner = FailureRunner()
     worker = Worker(gateway.inbox, settings, runner)
@@ -112,7 +112,7 @@ class SlowRunner:
         return AgentReply(text="too late")
 
 
-async def test_runner_timeout(gateway: Wagent) -> None:
+async def test_runner_timeout(gateway: G2Chat) -> None:
     settings = gateway.settings.model_copy(
         update={"runner_timeout_seconds": 0.02, "max_attempts": 1}
     )
@@ -125,7 +125,7 @@ async def test_runner_timeout(gateway: Wagent) -> None:
         assert conversation.lease_owner is None
 
 
-async def test_cancellation_leaves_recoverable_processing(gateway: Wagent) -> None:
+async def test_cancellation_leaves_recoverable_processing(gateway: G2Chat) -> None:
     await ingest(gateway)
     worker = Worker(gateway.inbox, gateway.settings, SlowRunner())
     task = asyncio.create_task(worker.run_once())
@@ -147,7 +147,7 @@ async def test_cancellation_leaves_recoverable_processing(gateway: Wagent) -> No
     assert claim is not None
 
 
-async def test_no_reply_is_a_successful_skipped_turn(gateway: Wagent) -> None:
+async def test_no_reply_is_a_successful_skipped_turn(gateway: G2Chat) -> None:
     class Silent:
         async def run(self, ctx: TurnContext) -> AgentReply:
             return AgentReply()
@@ -160,7 +160,7 @@ async def test_no_reply_is_a_successful_skipped_turn(gateway: Wagent) -> None:
         assert not (await session.scalars(select(OutboundMessage))).all()
 
 
-async def test_duplicate_worker_claims_are_exclusive(gateway: Wagent) -> None:
+async def test_duplicate_worker_claims_are_exclusive(gateway: G2Chat) -> None:
     await ingest(gateway)
     queue = TurnQueue(gateway.inbox, gateway.settings)
     claims = await asyncio.gather(queue.claim(utc_now()), queue.claim(utc_now()))

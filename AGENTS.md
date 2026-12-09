@@ -1,6 +1,6 @@
 # Repository instructions
 
-Read `docs/BRIEF.md` before changing this repository. It defines the product,
+Read `docs/development/product-brief.md` before changing this repository. It defines the product,
 architecture, delivery guarantees, milestone scope, and acceptance criteria.
 
 - Implement only the milestone requested by the user. Do not start the next
@@ -9,7 +9,8 @@ architecture, delivery guarantees, milestone scope, and acceptance criteria.
   explicit user instruction. The real WhatsApp release test is operator-run.
 - Verify relevant items marked VERIFY against official documentation or installed
   source before coding against them. Record findings and sources in
-  `docs/VERIFIED.md`; record API or design deviations in `docs/DECISIONS.md`.
+  `docs/development/verified-apis.md`; record API or design deviations in
+  `docs/development/decisions.md`.
 - Use Python 3.11+, a src layout, uv, async SQLAlchemy 2, and the stack specified
   in the brief. Keep the database as the queue; do not introduce Redis or a broker.
 - Preserve raw-body webhook signature verification, durable inbound deduplication,

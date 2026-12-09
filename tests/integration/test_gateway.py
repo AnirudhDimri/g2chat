@@ -13,9 +13,9 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 
-from wagent import Settings, Wagent
-from wagent.store.models import Conversation, InboundMessage
-from wagent.testing.payloads import message_payload, signed_payload
+from g2chat import G2Chat, Settings
+from g2chat.store.models import Conversation, InboundMessage
+from g2chat.testing.payloads import message_payload, signed_payload
 
 APP_SECRET = "local-app-secret"
 VERIFY_TOKEN = "local-verify-token"
@@ -28,7 +28,7 @@ async def post(client: httpx.AsyncClient, payload: object) -> httpx.Response:
 
 @pytest.mark.parametrize("text", ["Hello", "Olá café 🌍 — नमस्ते"])
 async def test_signed_message_is_durable(
-    client: httpx.AsyncClient, gateway: Wagent, text: str
+    client: httpx.AsyncClient, gateway: G2Chat, text: str
 ) -> None:
     payload = message_payload(text, message_id="wamid.test")
     response = await post(client, payload)
@@ -47,7 +47,7 @@ async def test_signed_message_is_durable(
 
 @pytest.mark.parametrize("header", [None, "sha256=" + "0" * 64, "bad", "💥", "0" * 64])
 async def test_invalid_signatures_never_persist(
-    client: httpx.AsyncClient, gateway: Wagent, header: str | None
+    client: httpx.AsyncClient, gateway: G2Chat, header: str | None
 ) -> None:
     body, headers = signed_payload(message_payload(), APP_SECRET)
     headers.pop("X-Hub-Signature-256")
@@ -114,7 +114,7 @@ async def test_handshake_missing_challenge(client: httpx.AsyncClient) -> None:
     assert response.status_code == 400
 
 
-async def test_duplicate_delivery(client: httpx.AsyncClient, gateway: Wagent) -> None:
+async def test_duplicate_delivery(client: httpx.AsyncClient, gateway: G2Chat) -> None:
     payload = message_payload(message_id="wamid.duplicate")
     for _ in range(3):
         assert (await post(client, payload)).status_code == 200
@@ -123,7 +123,7 @@ async def test_duplicate_delivery(client: httpx.AsyncClient, gateway: Wagent) ->
         assert await session.scalar(select(func.count()).select_from(Conversation)) == 1
 
 
-async def test_concurrent_duplicate_delivery(client: httpx.AsyncClient, gateway: Wagent) -> None:
+async def test_concurrent_duplicate_delivery(client: httpx.AsyncClient, gateway: G2Chat) -> None:
     payload = message_payload(message_id="wamid.concurrent")
     responses = await asyncio.gather(*(post(client, payload) for _ in range(3)))
     assert all(response.status_code == 200 for response in responses)
@@ -132,7 +132,7 @@ async def test_concurrent_duplicate_delivery(client: httpx.AsyncClient, gateway:
         assert await session.scalar(select(func.count()).select_from(Conversation)) == 1
 
 
-async def test_out_of_order_keeps_latest_window(client: httpx.AsyncClient, gateway: Wagent) -> None:
+async def test_out_of_order_keeps_latest_window(client: httpx.AsyncClient, gateway: G2Chat) -> None:
     first = datetime(2026, 11, 13, 10, 0, tzinfo=UTC)
     latest = first + timedelta(minutes=5)
     for text, timestamp in [("second", latest), ("first", first)]:
@@ -201,7 +201,7 @@ async def test_invalid_json_authenticated_first(client: httpx.AsyncClient) -> No
 
 
 async def test_complete_envelope_and_malformed_items(
-    client: httpx.AsyncClient, gateway: Wagent
+    client: httpx.AsyncClient, gateway: G2Chat
 ) -> None:
     payload = message_payload("one", message_id="one")
     other = message_payload("two", message_id="two", wa_id="15557654321")
@@ -232,7 +232,7 @@ async def test_complete_envelope_and_malformed_items(
         assert await session.scalar(select(func.count()).select_from(Conversation)) == 2
 
 
-async def test_unconfigured_phone_ignored(client: httpx.AsyncClient, gateway: Wagent) -> None:
+async def test_unconfigured_phone_ignored(client: httpx.AsyncClient, gateway: G2Chat) -> None:
     assert (await post(client, message_payload(phone_number_id="another-phone"))).status_code == 200
     async with gateway.inbox.sessions() as session:
         assert await session.scalar(select(func.count()).select_from(InboundMessage)) == 0
@@ -250,7 +250,7 @@ async def test_fast_ack_with_no_background_agent(client: httpx.AsyncClient) -> N
 
 async def test_persists_after_restart(client: httpx.AsyncClient, settings: Settings) -> None:
     assert (await post(client, message_payload(message_id="restart"))).status_code == 200
-    restarted = Wagent(settings=settings)
+    restarted = G2Chat(settings=settings)
     try:
         async with restarted.inbox.sessions() as session:
             assert (await session.scalars(select(InboundMessage))).one().wa_message_id == "restart"
@@ -259,7 +259,7 @@ async def test_persists_after_restart(client: httpx.AsyncClient, settings: Setti
 
 
 async def test_storage_failure_is_retryable(
-    client: httpx.AsyncClient, gateway: Wagent, monkeypatch: pytest.MonkeyPatch
+    client: httpx.AsyncClient, gateway: G2Chat, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def fail(_: Any, statuses: Any = ()) -> None:
         raise OperationalError("hidden", {}, Exception("hidden"))
@@ -275,7 +275,7 @@ async def test_health_and_readiness(client: httpx.AsyncClient) -> None:
     assert (await client.get("/readyz")).status_code == 200
 
 
-async def test_batch_rolls_back_before_ack(client: httpx.AsyncClient, gateway: Wagent) -> None:
+async def test_batch_rolls_back_before_ack(client: httpx.AsyncClient, gateway: G2Chat) -> None:
     from sqlalchemy import text
 
     async with gateway.engine.begin() as connection:

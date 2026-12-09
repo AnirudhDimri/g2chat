@@ -2,7 +2,7 @@
 
 import httpx
 
-from wagent.testing.fake_graph_api import FakeGraphAPI
+from g2chat.testing.fake_graph_api import FakeGraphAPI
 
 
 async def test_fake_records_only_valid_authenticated_requests() -> None:

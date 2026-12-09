@@ -16,6 +16,8 @@ build/
 dist/
 site/
 .DS_Store
+Thumbs.db
+~$*.docx
 
 *.worker.lock
 

@@ -9,13 +9,13 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import func, select
 
-from wagent import Wagent
-from wagent.gateway.events import parse_events
-from wagent.outbound.sender import Sender
-from wagent.runners import EchoRunner
-from wagent.store.models import MessageStatusEvent, OutboundMessage, Usage
-from wagent.testing.payloads import message_payload, signed_payload, status_payload
-from wagent.worker.loop import Worker
+from g2chat import G2Chat
+from g2chat.gateway.events import parse_events
+from g2chat.outbound.sender import Sender
+from g2chat.runners import EchoRunner
+from g2chat.store.models import InboundMessage, MessageStatusEvent, OutboundMessage, Usage
+from g2chat.testing.payloads import message_payload, signed_payload, status_payload
+from g2chat.worker.loop import Worker
 
 PRICE: dict[str, Any] = {
     "billable": True,
@@ -26,7 +26,7 @@ PRICE: dict[str, Any] = {
 }
 
 
-async def enqueue(gateway: Wagent) -> OutboundMessage:
+async def enqueue(gateway: G2Chat) -> OutboundMessage:
     await gateway.inbox.ingest(parse_events(message_payload("hello"), gateway.settings.wa_phone_id))
     assert await Worker(gateway.inbox, gateway.settings, EchoRunner()).run_once()
     async with gateway.inbox.sessions() as session:
@@ -39,13 +39,19 @@ async def post(client: httpx.AsyncClient, payload: object) -> None:
 
 
 async def test_statuses_and_pricing_are_idempotent(
-    client: httpx.AsyncClient, gateway: Wagent
+    client: httpx.AsyncClient, gateway: G2Chat
 ) -> None:
     row = await enqueue(gateway)
     when = datetime(2026, 11, 14, 12, tzinfo=UTC)
     delivered = status_payload("wamid.status", tracker=str(row.id), pricing=PRICE, timestamp=when)
+    # Meta can send a receipt and an incoming message in the same update.
+    incoming = message_payload("another question", message_id="wamid.question")
+    delivered["entry"][0]["changes"][0]["value"]["messages"] = incoming["entry"][0]["changes"][0][
+        "value"
+    ]["messages"]
     await post(client, delivered)
     async with gateway.inbox.sessions() as session:
+        assert await session.get(InboundMessage, "wamid.question") is not None
         usage = (await session.scalars(select(Usage))).one()
         original_id, original_time = usage.id, usage.recorded_at
         assert usage.pricing == PRICE and usage.billable is True
@@ -70,7 +76,7 @@ async def test_statuses_and_pricing_are_idempotent(
 
 async def test_failed_status_records_code_and_never_auto_retries(
     client: httpx.AsyncClient,
-    gateway: Wagent,
+    gateway: G2Chat,
 ) -> None:
     row = await enqueue(gateway)
     await post(
@@ -89,7 +95,7 @@ async def test_failed_status_records_code_and_never_auto_retries(
 
 async def test_unknown_send_resolves_using_callback_tracker(
     client: httpx.AsyncClient,
-    gateway: Wagent,
+    gateway: G2Chat,
 ) -> None:
     row = await enqueue(gateway)
     settings = gateway.settings.model_copy(update={"wa_token": SecretStr("test-token")})
@@ -113,7 +119,7 @@ async def test_unknown_send_resolves_using_callback_tracker(
 @pytest.mark.parametrize("use_tracker", [True, False])
 async def test_receipt_before_http_response_is_not_lost_or_regressed(
     client: httpx.AsyncClient,
-    gateway: Wagent,
+    gateway: G2Chat,
     use_tracker: bool,
 ) -> None:
     row = await enqueue(gateway)
@@ -138,7 +144,7 @@ async def test_receipt_before_http_response_is_not_lost_or_regressed(
 
 async def test_unmatched_status_is_durable_without_counting_usage(
     client: httpx.AsyncClient,
-    gateway: Wagent,
+    gateway: G2Chat,
 ) -> None:
     await post(client, status_payload("wamid.external", pricing=PRICE))
     async with gateway.inbox.sessions() as session:
@@ -147,7 +153,7 @@ async def test_unmatched_status_is_durable_without_counting_usage(
         assert await session.scalar(select(func.count()).select_from(Usage)) == 0
 
 
-async def test_absent_billable_is_not_inferred(client: httpx.AsyncClient, gateway: Wagent) -> None:
+async def test_absent_billable_is_not_inferred(client: httpx.AsyncClient, gateway: G2Chat) -> None:
     row = await enqueue(gateway)
     await post(
         client,
@@ -165,7 +171,7 @@ async def test_absent_billable_is_not_inferred(client: httpx.AsyncClient, gatewa
 
 async def test_concurrent_duplicate_receipts_count_one_message(
     client: httpx.AsyncClient,
-    gateway: Wagent,
+    gateway: G2Chat,
 ) -> None:
     row = await enqueue(gateway)
     payload = status_payload("wamid.concurrent-status", tracker=str(row.id), pricing=PRICE)
@@ -177,7 +183,7 @@ async def test_concurrent_duplicate_receipts_count_one_message(
 
 async def test_out_of_order_pricing_and_failure_preserve_delivery_evidence(
     client: httpx.AsyncClient,
-    gateway: Wagent,
+    gateway: G2Chat,
 ) -> None:
     row = await enqueue(gateway)
     when = datetime(2026, 11, 14, tzinfo=UTC)
@@ -208,7 +214,7 @@ async def test_out_of_order_pricing_and_failure_preserve_delivery_evidence(
 
 
 async def test_wrong_phone_and_unknown_status_ignored(
-    client: httpx.AsyncClient, gateway: Wagent
+    client: httpx.AsyncClient, gateway: G2Chat
 ) -> None:
     row = await enqueue(gateway)
     await post(client, status_payload("wamid.other", tracker=str(row.id), phone_number_id="other"))
@@ -220,7 +226,7 @@ async def test_wrong_phone_and_unknown_status_ignored(
 
 async def test_later_tracker_also_reconciles_earlier_unmatched_pricing(
     client: httpx.AsyncClient,
-    gateway: Wagent,
+    gateway: G2Chat,
 ) -> None:
     row = await enqueue(gateway)
     await post(client, status_payload("wamid.early", "sent", pricing=PRICE))

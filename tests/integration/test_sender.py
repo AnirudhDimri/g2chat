@@ -7,22 +7,22 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import select, update
 
-from wagent import Wagent
-from wagent.gateway.events import parse_events
-from wagent.outbound.sender import Sender
-from wagent.runners import EchoRunner
-from wagent.store.models import Conversation, OutboundMessage, utc_now
-from wagent.testing.fake_graph_api import FakeGraphAPI
-from wagent.testing.payloads import message_payload
-from wagent.worker.loop import Worker
+from g2chat import G2Chat
+from g2chat.gateway.events import parse_events
+from g2chat.outbound.sender import Sender
+from g2chat.runners import EchoRunner
+from g2chat.store.models import Conversation, OutboundMessage, utc_now
+from g2chat.testing.fake_graph_api import FakeGraphAPI
+from g2chat.testing.payloads import message_payload
+from g2chat.worker.loop import Worker
 
 
-async def enqueue(gateway: Wagent) -> None:
+async def enqueue(gateway: G2Chat) -> None:
     await gateway.inbox.ingest(parse_events(message_payload("Hello"), gateway.settings.wa_phone_id))
     assert await Worker(gateway.inbox, gateway.settings, EchoRunner()).run_once()
 
 
-async def test_sending_committed_before_http_and_no_resend(gateway: Wagent) -> None:
+async def test_sending_committed_before_http_and_no_resend(gateway: G2Chat) -> None:
     await enqueue(gateway)
 
     async def transport(request: httpx.Request) -> httpx.Response:
@@ -53,7 +53,7 @@ async def test_sending_committed_before_http_and_no_resend(gateway: Wagent) -> N
     ],
 )
 async def test_transport_failures_never_blindly_retry(
-    gateway: Wagent,
+    gateway: G2Chat,
     error: httpx.HTTPError,
     expected: str,
 ) -> None:
@@ -85,7 +85,7 @@ async def test_transport_failures_never_blindly_retry(
     ],
 )
 async def test_http_failure_classification(
-    gateway: Wagent,
+    gateway: G2Chat,
     code: int,
     response: dict[str, str],
     expected: str,
@@ -102,7 +102,7 @@ async def test_http_failure_classification(
         assert (await session.scalars(select(OutboundMessage))).one().status == expected
 
 
-async def test_stale_sending_is_unknown_and_never_replayed(gateway: Wagent) -> None:
+async def test_stale_sending_is_unknown_and_never_replayed(gateway: G2Chat) -> None:
     await enqueue(gateway)
     async with gateway.inbox.sessions.begin() as session:
         await session.execute(
@@ -118,7 +118,7 @@ async def test_stale_sending_is_unknown_and_never_replayed(gateway: Wagent) -> N
         assert (await session.scalars(select(OutboundMessage))).one().status == "unknown"
 
 
-async def test_closed_window_does_not_send_free_form(gateway: Wagent) -> None:
+async def test_closed_window_does_not_send_free_form(gateway: G2Chat) -> None:
     await enqueue(gateway)
     async with gateway.inbox.sessions.begin() as session:
         await session.execute(

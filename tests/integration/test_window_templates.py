@@ -7,17 +7,17 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import select, update
 
-from wagent import Wagent
-from wagent.gateway.events import parse_events
-from wagent.outbound.sender import Sender
-from wagent.runners import EchoRunner
-from wagent.store.models import AuditEvent, Conversation, OutboundMessage
-from wagent.testing.fake_graph_api import FakeGraphAPI
-from wagent.testing.payloads import message_payload
-from wagent.worker.loop import Worker
+from g2chat import G2Chat
+from g2chat.gateway.events import parse_events
+from g2chat.outbound.sender import Sender
+from g2chat.runners import EchoRunner
+from g2chat.store.models import AuditEvent, Conversation, OutboundMessage
+from g2chat.testing.fake_graph_api import FakeGraphAPI
+from g2chat.testing.payloads import message_payload
+from g2chat.worker.loop import Worker
 
 
-async def enqueue(gateway: Wagent, text: str = "Hello") -> None:
+async def enqueue(gateway: G2Chat, text: str = "Hello") -> None:
     await gateway.inbox.ingest(parse_events(message_payload(text), gateway.settings.wa_phone_id))
     assert await Worker(gateway.inbox, gateway.settings, EchoRunner()).run_once()
 
@@ -32,7 +32,7 @@ async def enqueue(gateway: Wagent, text: str = "Hello") -> None:
     ],
 )
 async def test_send_time_window(
-    gateway: Wagent,
+    gateway: G2Chat,
     monkeypatch: pytest.MonkeyPatch,
     offset: timedelta,
     policy: str,
@@ -42,7 +42,7 @@ async def test_send_time_window(
     last = datetime(2026, 11, 14, 12, tzinfo=UTC)
     async with gateway.inbox.sessions.begin() as session:
         await session.execute(update(Conversation).values(last_inbound_at=last))
-    monkeypatch.setattr("wagent.outbound.sender.utc_now", lambda: last + offset)
+    monkeypatch.setattr("g2chat.outbound.sender.utc_now", lambda: last + offset)
     settings = gateway.settings.model_copy(
         update={
             "wa_token": SecretStr("test-token"),
@@ -76,7 +76,7 @@ async def test_send_time_window(
                 assert body["template"] == {"name": "reopen_service", "language": {"code": "en_US"}}
 
 
-async def test_10000_character_reply_delivers_ordered_chunks(gateway: Wagent) -> None:
+async def test_10000_character_reply_delivers_ordered_chunks(gateway: G2Chat) -> None:
     text = "a" * 3000 + "\n\n" + "b" * 6998
     assert len(text) == 10000
     await enqueue(gateway, text)
@@ -98,7 +98,7 @@ async def test_10000_character_reply_delivers_ordered_chunks(gateway: Wagent) ->
         assert all(row.status == "sent" for row in rows)
 
 
-async def test_closed_window_long_reply_sends_one_template(gateway: Wagent) -> None:
+async def test_closed_window_long_reply_sends_one_template(gateway: G2Chat) -> None:
     await enqueue(gateway, "x" * 10000)
     async with gateway.inbox.sessions.begin() as session:
         await session.execute(
@@ -124,7 +124,7 @@ async def test_closed_window_long_reply_sends_one_template(gateway: Wagent) -> N
         assert sum(row.error_code == "template_coalesced" for row in rows) == 2
 
 
-async def test_opted_out_user_never_gets_template(gateway: Wagent) -> None:
+async def test_opted_out_user_never_gets_template(gateway: G2Chat) -> None:
     await enqueue(gateway)
     async with gateway.inbox.sessions.begin() as session:
         await session.execute(update(Conversation).values(opted_out=True))
@@ -143,7 +143,7 @@ async def test_opted_out_user_never_gets_template(gateway: Wagent) -> None:
 
 
 async def test_pywa_debug_does_not_log_recipient_or_token(
-    gateway: Wagent,
+    gateway: G2Chat,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     import logging

@@ -9,12 +9,12 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from examples.clinic_booking.agent import build_graph
-from wagent import Settings, Wagent
-from wagent.gateway.events import parse_events
-from wagent.runners import AgentReply, LangGraphRunner, TurnContext
-from wagent.store.models import InboundMessage, OutboundMessage, utc_now
-from wagent.testing.fake_graph_api import FakeGraphAPI
-from wagent.testing.payloads import message_payload, signed_payload
+from g2chat import G2Chat, Settings
+from g2chat.gateway.events import parse_events
+from g2chat.runners import AgentReply, LangGraphRunner, TurnContext
+from g2chat.store.models import InboundMessage, OutboundMessage, utc_now
+from g2chat.testing.fake_graph_api import FakeGraphAPI
+from g2chat.testing.payloads import message_payload, signed_payload
 
 
 async def test_memory_survives_application_restart(settings: Settings) -> None:
@@ -31,7 +31,7 @@ async def test_memory_survives_application_restart(settings: Settings) -> None:
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=graph.app)) as api:
         for index, text in enumerate(["I am Ada", "What did I say?"], start=1):
             runner = LangGraphRunner(factory)
-            app = Wagent(settings=settings, runner=runner, graph_client=api)
+            app = G2Chat(settings=settings, runner=runner, graph_client=api)
             async with app.fastapi_app.router.lifespan_context(app.fastapi_app):
                 async with httpx.AsyncClient(
                     transport=httpx.ASGITransport(app=app.fastapi_app), base_url="http://test"
@@ -74,7 +74,7 @@ async def test_memory_survives_application_restart(settings: Settings) -> None:
     assert len(factory_calls) == 2
 
 
-async def test_retry_replaces_same_human_message_and_isolates_senders(gateway: Wagent) -> None:
+async def test_retry_replaces_same_human_message_and_isolates_senders(gateway: G2Chat) -> None:
     await gateway.inbox.ingest(
         parse_events(message_payload(message_id="same-input"), gateway.settings.wa_phone_id)
     )
@@ -98,7 +98,7 @@ async def test_retry_replaces_same_human_message_and_isolates_senders(gateway: W
         await runner.aclose()
 
 
-async def test_custom_mappers(gateway: Wagent) -> None:
+async def test_custom_mappers(gateway: G2Chat) -> None:
     await gateway.inbox.ingest(parse_events(message_payload(), gateway.settings.wa_phone_id))
     async with gateway.inbox.sessions() as session:
         rows = list((await session.scalars(select(InboundMessage))).all())

@@ -12,20 +12,20 @@ from pydantic import SecretStr
 from sqlalchemy import func, select
 
 from examples.clinic_booking.agent import build_graph
-from wagent import Settings, Wagent
-from wagent.gateway.events import parse_events, parse_statuses
-from wagent.outbound.sender import Sender
-from wagent.runners import EchoRunner, LangGraphRunner
-from wagent.store.models import Conversation, InboundMessage, OutboundMessage, Usage
-from wagent.testing.fake_graph_api import FakeGraphAPI
-from wagent.testing.payloads import message_payload, signed_payload, status_payload
-from wagent.worker.loop import Worker
+from g2chat import G2Chat, Settings
+from g2chat.gateway.events import parse_events, parse_statuses
+from g2chat.outbound.sender import Sender
+from g2chat.runners import EchoRunner, LangGraphRunner
+from g2chat.store.models import Conversation, InboundMessage, OutboundMessage, Usage
+from g2chat.testing.fake_graph_api import FakeGraphAPI
+from g2chat.testing.payloads import message_payload, signed_payload, status_payload
+from g2chat.worker.loop import Worker
 
 
 async def test_postgres_ingestion(monkeypatch: pytest.MonkeyPatch) -> None:
-    url = os.environ.get("WAGENT_TEST_POSTGRES_URL")
+    url = os.environ.get("G2CHAT_TEST_POSTGRES_URL")
     if not url:
-        pytest.skip("set WAGENT_TEST_POSTGRES_URL to a dedicated test database; CI supplies one")
+        pytest.skip("set G2CHAT_TEST_POSTGRES_URL to a dedicated test database; CI supplies one")
     monkeypatch.setenv("DATABASE_URL", url)
     await asyncio.to_thread(command.upgrade, Config("alembic.ini"), "head")
     settings = Settings(
@@ -36,7 +36,7 @@ async def test_postgres_ingestion(monkeypatch: pytest.MonkeyPatch) -> None:
         debounce_ms=0,
         database_url=url,
     )
-    gateway = Wagent(settings=settings)
+    gateway = G2Chat(settings=settings)
     async with gateway.fastapi_app.router.lifespan_context(gateway.fastapi_app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=gateway.fastapi_app), base_url="http://test"
@@ -102,7 +102,7 @@ async def test_postgres_ingestion(monkeypatch: pytest.MonkeyPatch) -> None:
         await gateway.inbox.ingest([], parse_statuses(receipt, settings.wa_phone_id))
         async with gateway.inbox.sessions() as session:
             assert (await session.scalars(select(Usage))).one().billable is True
-        admin = Wagent(
+        admin = G2Chat(
             settings=settings.model_copy(update={"admin_api_key": SecretStr("pg-admin")})
         )
         async with admin.fastapi_app.router.lifespan_context(admin.fastapi_app):
@@ -117,7 +117,7 @@ async def test_postgres_ingestion(monkeypatch: pytest.MonkeyPatch) -> None:
 
         from sqlalchemy import text
 
-        from wagent.store.erasure import ErasureService
+        from g2chat.store.erasure import ErasureService
 
         stop = message_payload("STOP", message_id="postgres-stop")
         await gateway.inbox.ingest(parse_events(stop, settings.wa_phone_id))

@@ -1,36 +1,39 @@
-# wagent
+# G2Chat
 
 A Python library for connecting LangGraph agents to WhatsApp Cloud API.
 MIT licensed; Python 3.11+.
+Install, import, and run it as `g2chat`.
 
-**Status:** M4. Webhooks, persistent agent turns, safe text/template sends,
-status/usage tracking, batching, limits, pause, opt-out, retention, and erasure
-are implemented. Start with [the worker guide](docs/worker.md), then
-[sending and usage](docs/sending.md) and [controls and erasure](docs/controls.md).
-Human takeover and the local simulator remain later milestones.
+## Quickstart
+
+From this checkout, install the project with `python -m pip install .`.
+Then try the sample order-support agent with no Meta account or model key.
+
+<!-- quickstart -->
+```sh
+g2chat simulate "Where is order 1001?" "When will it arrive?"
+g2chat dev
+```
+<!-- /quickstart -->
+
+In the interactive session, ask about order **1001**, ask a follow-up, or
+type `human` to try escalation. Type `/quit` to exit.
+
+## Connect your graph
+
+Run `g2chat init` in an empty directory. The generated app uses the sample
+graph. Replace its `build_graph` import with your own graph factory, fill in
+`.env`, and run `g2chat migrate` followed by
+`uvicorn app:app --no-access-log`. See the [live test guide](docs/guides/whatsapp-live-test.md)
+for Meta test-number setup and the [handoff guide](docs/guides/handoff.md) for operator
+workflows.
+
+G2Chat handles WhatsApp delivery and conversation state. Your application owns
+agent behavior, tool side effects, and privacy obligations. Meta handles
+business verification, template approval, and messaging charges.
 
 ## Development
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
-
-```sh
-uv sync --all-extras
-uv run wagent --version
-uv run ruff check .
-uv run ruff format --check .
-uv run pyright
-uv run pytest -q
-```
-
-uv uses `.venv`; the existing `ve` directory is not required or modified by sync.
-The `postgres`, `dev`, and `docs` extras install optional dependencies.
-
-Install local Git hooks in a Git checkout with:
-
-```sh
-uv run pre-commit install
-```
-
-Configuration placeholders are in [.env.example](.env.example). Tests run
-offline with local secrets and temporary databases. The complete agent
-quickstart will arrive in M6.
+See the [contributor guide](CONTRIBUTING.md) for setup and checks, the
+[Python API reference](docs/reference/python-api.md) for supported imports,
+and the [examples](examples/README.md) for runnable apps.

@@ -1,18 +1,17 @@
 """M4 debounce, admission limits, pause, opt-out, and raw retention."""
 
-import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import func, select, update
 
-from wagent import Settings, Wagent
-from wagent.gateway.events import parse_events
-from wagent.outbound.sender import Sender
-from wagent.runners import AgentReply, EchoRunner, TurnContext
-from wagent.store.models import (
+from g2chat import G2Chat, Settings
+from g2chat.gateway.events import parse_events
+from g2chat.outbound.sender import Sender
+from g2chat.runners import AgentReply, EchoRunner, TurnContext
+from g2chat.store.models import (
     AuditEvent,
     Conversation,
     InboundMessage,
@@ -20,14 +19,14 @@ from wagent.store.models import (
     Turn,
     utc_now,
 )
-from wagent.store.retention import RetentionJob
-from wagent.testing.fake_graph_api import FakeGraphAPI
-from wagent.testing.payloads import message_payload, signed_payload
-from wagent.worker.loop import Worker
-from wagent.worker.queue import TurnQueue
+from g2chat.store.retention import RetentionJob
+from g2chat.testing.fake_graph_api import FakeGraphAPI
+from g2chat.testing.payloads import message_payload, signed_payload
+from g2chat.worker.loop import Worker
+from g2chat.worker.queue import TurnQueue
 
 
-async def inbound(gateway: Wagent, text: str, message_id: str) -> None:
+async def inbound(gateway: G2Chat, text: str, message_id: str) -> None:
     await gateway.inbox.ingest(
         parse_events(message_payload(text, message_id=message_id), gateway.settings.wa_phone_id)
     )
@@ -42,7 +41,7 @@ class RecordingEcho(EchoRunner):
         return await super().run(ctx)
 
 
-async def test_debounce_uses_newest_and_maximum_wait(gateway: Wagent) -> None:
+async def test_debounce_uses_newest_and_maximum_wait(gateway: G2Chat) -> None:
     await inbound(gateway, "one", "one")
     await inbound(gateway, "two", "two")
     now = utc_now()
@@ -64,7 +63,7 @@ async def test_debounce_uses_newest_and_maximum_wait(gateway: Wagent) -> None:
     assert claim is not None and len(claim.messages) == 2
 
 
-async def test_continuous_messages_cannot_delay_beyond_max(gateway: Wagent) -> None:
+async def test_continuous_messages_cannot_delay_beyond_max(gateway: G2Chat) -> None:
     await inbound(gateway, "old", "old")
     await inbound(gateway, "new", "new")
     now = utc_now()
@@ -78,13 +77,22 @@ async def test_continuous_messages_cannot_delay_beyond_max(gateway: Wagent) -> N
     assert await TurnQueue(gateway.inbox, settings).claim(now) is not None
 
 
-async def test_three_rapid_messages_make_one_turn_and_reply(settings: Settings) -> None:
+async def test_three_rapid_messages_make_one_turn_and_reply(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
     settings = settings.model_copy(
         update={"debounce_ms": 1500, "max_debounce_ms": 5000, "wa_token": SecretStr("test-token")}
     )
+    now = utc_now()
+
+    def clock() -> datetime:
+        return now
+
+    monkeypatch.setattr("g2chat.store.repository.utc_now", clock)
+    monkeypatch.setattr("g2chat.worker.loop.utc_now", clock)
     graph, runner = FakeGraphAPI(), RecordingEcho()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=graph.app)) as api:
-        app = Wagent(settings=settings, runner=runner, graph_client=api)
+        app = G2Chat(settings=settings, runner=runner, graph_client=api)
         async with app.fastapi_app.router.lifespan_context(app.fastapi_app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app.fastapi_app), base_url="http://test"
@@ -94,20 +102,17 @@ async def test_three_rapid_messages_make_one_turn_and_reply(settings: Settings) 
                     assert (
                         await client.post("/webhook", content=body, headers=headers)
                     ).status_code == 200
-                    await asyncio.sleep(0.1)
+                    now += timedelta(milliseconds=100)
                 assert runner.calls == 0 and not graph.requests
-                async with asyncio.timeout(5):
-                    for _ in range(500):
-                        if graph.requests:
-                            break
-                        await asyncio.sleep(0.01)
+                now += timedelta(milliseconds=settings.debounce_ms)
+                await graph.wait_for_requests(1)
                 assert runner.calls == 1 and len(graph.requests) == 1
                 assert graph.requests[0]["body"]["text"]["body"] == "one\ntwo\nthree"
                 async with app.inbox.sessions() as session:
                     assert await session.scalar(select(func.count()).select_from(Turn)) == 1
 
 
-async def test_turn_rate_limit_and_one_notice_per_hour(gateway: Wagent) -> None:
+async def test_turn_rate_limit_and_one_notice_per_hour(gateway: G2Chat) -> None:
     settings = gateway.settings.model_copy(update={"rate_limit_turns_per_min": 1})
     runner = RecordingEcho()
     worker = Worker(gateway.inbox, settings, runner)
@@ -126,7 +131,7 @@ async def test_turn_rate_limit_and_one_notice_per_hour(gateway: Wagent) -> None:
 @pytest.mark.parametrize("mode", ["bot", "human", "paused"])
 @pytest.mark.parametrize("paused", [False, True])
 async def test_opt_out_priority_and_single_confirmation(
-    gateway: Wagent,
+    gateway: G2Chat,
     mode: str,
     paused: bool,
 ) -> None:
@@ -160,7 +165,7 @@ async def test_opt_out_priority_and_single_confirmation(
         assert (await session.get(InboundMessage, "after-stop")).status == "skipped"  # type: ignore[union-attr]
 
 
-async def test_opt_out_cancels_queued_bot_reply(gateway: Wagent) -> None:
+async def test_opt_out_cancels_queued_bot_reply(gateway: G2Chat) -> None:
     worker = Worker(gateway.inbox, gateway.settings, EchoRunner())
     await inbound(gateway, "old reply", "old")
     assert await worker.run_once()
@@ -172,7 +177,7 @@ async def test_opt_out_cancels_queued_bot_reply(gateway: Wagent) -> None:
         assert sum(row.purpose == "opt_out" and row.status == "queued" for row in rows) == 1
 
 
-async def test_stop_preempts_retry_backoff(gateway: Wagent) -> None:
+async def test_stop_preempts_retry_backoff(gateway: G2Chat) -> None:
     class Failing:
         async def run(self, ctx: TurnContext) -> AgentReply:
             raise RuntimeError("no user data")
@@ -191,7 +196,7 @@ async def test_stop_preempts_retry_backoff(gateway: Wagent) -> None:
 
 
 @pytest.mark.parametrize("mode", ["paused", "human"])
-async def test_non_bot_mode_skips_without_agent(gateway: Wagent, mode: str) -> None:
+async def test_non_bot_mode_skips_without_agent(gateway: G2Chat, mode: str) -> None:
     await inbound(gateway, "hello", "skip")
     async with gateway.inbox.sessions.begin() as session:
         await session.execute(update(Conversation).values(mode=mode))
@@ -203,7 +208,7 @@ async def test_non_bot_mode_skips_without_agent(gateway: Wagent, mode: str) -> N
 
 
 async def test_daily_cap_persists_and_resets_on_utc_day(
-    gateway: Wagent,
+    gateway: G2Chat,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = gateway.settings.model_copy(
@@ -214,7 +219,7 @@ async def test_daily_cap_persists_and_resets_on_utc_day(
         await inbound(gateway, f"reply {index}", str(index))
         assert await worker.run_once()
     clock = [utc_now()]
-    monkeypatch.setattr("wagent.outbound.sender.utc_now", lambda: clock[0])
+    monkeypatch.setattr("g2chat.outbound.sender.utc_now", lambda: clock[0])
     graph = FakeGraphAPI()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=graph.app)) as api:
         assert await Sender(gateway.inbox, settings, api).run_once()
@@ -235,7 +240,7 @@ async def test_daily_cap_persists_and_resets_on_utc_day(
         ).one()
 
 
-async def test_retention_removes_only_old_raw_payloads(gateway: Wagent) -> None:
+async def test_retention_removes_only_old_raw_payloads(gateway: G2Chat) -> None:
     await inbound(gateway, "old text", "old")
     await inbound(gateway, "new text", "new")
     async with gateway.inbox.sessions.begin() as session:
@@ -252,7 +257,7 @@ async def test_retention_removes_only_old_raw_payloads(gateway: Wagent) -> None:
         assert new is not None and new.raw is not None
 
 
-async def test_pause_all_skips_agent_and_drops_already_queued_reply(gateway: Wagent) -> None:
+async def test_pause_all_skips_agent_and_drops_already_queued_reply(gateway: G2Chat) -> None:
     await inbound(gateway, "queued before pause", "before")
     assert await Worker(gateway.inbox, gateway.settings, EchoRunner()).run_once()
     settings = gateway.settings.model_copy(update={"pause_all": True})
@@ -267,7 +272,7 @@ async def test_pause_all_skips_agent_and_drops_already_queued_reply(gateway: Wag
 
 
 async def test_cap_counts_unknown_sends_and_retry_does_not_take_second_slot(
-    gateway: Wagent,
+    gateway: G2Chat,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = gateway.settings.model_copy(
@@ -277,7 +282,7 @@ async def test_cap_counts_unknown_sends_and_retry_does_not_take_second_slot(
     await inbound(gateway, "first", "first")
     assert await worker.run_once()
     clock = [utc_now()]
-    monkeypatch.setattr("wagent.outbound.sender.utc_now", lambda: clock[0])
+    monkeypatch.setattr("g2chat.outbound.sender.utc_now", lambda: clock[0])
     calls = 0
 
     async def transport(_: httpx.Request) -> httpx.Response:
